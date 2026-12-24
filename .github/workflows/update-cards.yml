@@ -34,6 +34,12 @@ jobs:
         working-directory: grs
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+      # The Actions token can read public star counts without listing stargazers.
+      - name: Use the public stargazerCount field
+        working-directory: grs
+        run: |
+          perl -0pi -e 's/stargazers\s*\{\s*totalCount\s*\}/stargazerCount/g; s/\.stargazers\.totalCount/.stargazerCount/g' src/fetchers/stats.js
+
       - name: Render public GitHub statistics
         env:
           PAT_1: ${{ github.token }}

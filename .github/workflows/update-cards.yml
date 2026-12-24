@@ -1,0 +1,71 @@
+name: Update profile cards
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: profile-cards
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Check out GitHub Readme Stats
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: anuraghazra/github-readme-stats
+          ref: d650a91e4535387e8d9c67a90e8dbaa557d29ed4
+          path: grs
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install renderer dependencies
+        working-directory: grs
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Render public GitHub statistics
+        env:
+          PAT_1: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          import { fetchStats } from './grs/src/fetchers/stats.js';
+          import { fetchTopLanguages } from './grs/src/fetchers/top-languages.js';
+          import { renderStatsCard, renderTopLanguages } from './grs/src/cards/index.js';
+
+          const owner = process.env.GITHUB_REPOSITORY_OWNER;
+          const [stats, languages] = await Promise.all([fetchStats(owner), fetchTopLanguages(owner)]);
+          const style = { theme: 'catppuccin_latte', locale: 'en', hide_border: false, disable_animations: true };
+          const overview = renderStatsCard(stats, {
+            ...style, show_icons: true, rank_icon: 'github', card_width: 445,
+          });
+          const compact = renderTopLanguages(languages, {
+            ...style, layout: 'compact', langs_count: 8, card_width: 354,
+          });
+          if (!overview.includes('data-testid="rank-circle"') || !compact.includes('data-testid="lang-progress"')) {
+            throw new Error('Incomplete cards. Keeping the last successful images.');
+          }
+          for (const [name, svg] of [['stats', overview], ['top-langs', compact]]) {
+            writeFileSync('profile/' + name + '.svg', svg.replace(/^      /gm, '').replace(/[ \t]+$/gm, '').trim() + '\n');
+          }
+          NODE
+
+      - name: Save changed cards
+        run: |
+          git add -- profile/stats.svg profile/top-langs.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update GitHub profile cards'
+          git push
